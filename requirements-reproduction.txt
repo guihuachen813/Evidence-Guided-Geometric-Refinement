@@ -1,5 +1,4 @@
 # Verified on Linux x86-64, CPython 3.12.3, CPU only.
-# This pins the public test environment's direct dependencies, not the original CUDA environment.
 --extra-index-url https://download.pytorch.org/whl/cpu
 numpy==2.5.3
 pandas==2.3.3

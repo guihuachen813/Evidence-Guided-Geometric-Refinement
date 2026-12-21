@@ -70,8 +70,8 @@ def alignment_loss(adapter: Adapter, classifier: nn.Linear, f_photo: torch.Tenso
 
     Training takes frozen cached features and photograph-space targets. The
     pointwise adapter and training CAM commute with horizontal feature flips.
-    Flipping both response and target preserves MSE, so the historical 1.0
-    and 0.5 response terms combine to 1.5.
+    Flipping both response and target preserves MSE, so the upright 1.0 and
+    reflected 0.5 response terms combine to 1.5.
     """
     f_photo, f_clean = f_photo.detach(), f_clean.detach()
     cam_target, prob_target, support = cam_target.detach(), prob_target.detach(), support.detach()

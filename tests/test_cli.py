@@ -88,16 +88,15 @@ class CLITests(unittest.TestCase):
                       b_geo=np.tile(np.array([45, 45, 157, 157])/224, (5, 1)),
                       b_resp=np.tile(np.array([45, 45, 157, 157])/224, (5, 1)),
                       sample_ids=frame[['ds','key','finding']].to_numpy(dtype=str),
-                      descriptor_version='integer-half-open-v2', grid_size=224)
+                      grid_size=224)
         return frame, arrays
 
-    def train_refiner(self, frame, arrays, ok=True, *, version=None):
+    def train_refiner(self, frame, arrays, ok=True):
         samples, features, out = self.d/'samples.csv', self.d/'features.npz', self.d/'ck'
         frame.to_csv(samples, index=False)
         np.savez(features, **arrays)
-        args = ('--descriptor-version', version) if version is not None else ()
         result = self.cli('train_refiner.py', '--samples', samples, '--features', features,
-                          '--out', out, '--max-epochs', 5, '--seeds', 42, *args, ok=ok)
+                          '--out', out, '--max-epochs', 5, '--seeds', 42, ok=ok)
         return out/'refiner_42.pt', result
 
     def test_direct_geodistill_control_cli(self):
@@ -148,7 +147,7 @@ class CLITests(unittest.TestCase):
         with np.load(features, allow_pickle=False) as z:
             np.testing.assert_array_equal(z['sample_ids'], keys)
             np.testing.assert_allclose(z['b_resp'][0]*224, [66,68,144,140], atol=1e-5)
-            self.assertEqual(z['descriptor_version'].item(), state['descriptor_version'])
+            self.assertEqual(z['grid_size'].item(), 224)
         results = pd.read_csv(output, dtype={'key': str})
         self.assertEqual(results['key'].tolist(), ['003'])
         cols = ['iou45', 'o_iou', 't_iou', 'ncd', 'ior']
@@ -162,40 +161,6 @@ class CLITests(unittest.TestCase):
         part.loc[part.index[0], 'train'] = True
         part.to_csv(heldout, index=False)
         self.assertIn('contains training records', self.cli('evaluate_thresholds.py', *args, ok=False).stderr)
-
-    def test_integer_descriptor_cache_and_reject_untagged_checkpoint(self):
-        from mechloc.descriptor import INTEGER_DESCRIPTOR
-
-        frame, arrays = self.refiner_inputs()
-        samples, maps = self.d/'samples.csv', self.d/'maps.npz'
-        frame.to_csv(samples, index=False)
-        image = np.zeros((len(frame), 224, 224), dtype=np.float32)
-        image[:, 3, 3] = 1
-        box = np.broadcast_to(np.array([3, 3, 4, 4], dtype=np.float32) / 224, (len(frame), 4))
-        fields = dict(photo=image, response=image, b_geo=box, sample_ids=arrays['sample_ids'])
-        np.savez(maps, **fields)
-        features = self.d/'integer.npz'
-        self.cli('prepare_evidence.py', '--samples', samples, '--maps', maps, '--out', features)
-        with np.load(features, allow_pickle=False) as z:
-            self.assertEqual(z['descriptor_version'].item(), INTEGER_DESCRIPTOR)
-            np.testing.assert_allclose(z['z'][:, 32:35], 1)
-            evidence = dict(z)
-        ck, wrong = self.train_refiner(frame, dict(evidence, descriptor_version='unknown'), ok=False)
-        self.assertIn('descriptor_version', wrong.stderr)
-        self.assertFalse(ck.exists())
-        ck, _ = self.train_refiner(frame, evidence)
-        state = torch.load(ck, weights_only=True)
-        self.assertEqual(state['descriptor_version'], INTEGER_DESCRIPTOR)
-        part = frame.iloc[3:]
-        part.to_csv(samples, index=False)
-        np.savez(maps, **{key: val[3:] for key, val in fields.items()})
-        out = self.d/'metrics.csv'
-        args = ('--samples', samples, '--maps', maps, '--checkpoint', ck, '--out', out)
-        self.cli('evaluate_thresholds.py', *args)
-        state.pop('descriptor_version')
-        torch.save(state, ck)
-        error = self.cli('evaluate_thresholds.py', *args, ok=False)
-        self.assertIn('descriptor version', error.stderr)
 
     def test_cache_identity_and_metadata(self):
         from mechloc.cache_io import read_samples
@@ -216,7 +181,7 @@ class CLITests(unittest.TestCase):
                     (arrays | {'sample_ids': arrays['sample_ids'][[0,0,2,3,4]]}, 'duplicate NPZ'),
                     (arrays | {'sample_ids': arrays['sample_ids'][1:]}, 'sample key mismatch'),
                     (arrays | {'grid_size': 225}, 'grid_size'),
-                    (arrays | {'descriptor_version': 'other'}, 'descriptor_version')]
+                    ({k: v for k, v in arrays.items() if k != 'grid_size'}, 'missing.*grid_size')]
         for variant, message in variants:
             with self.subTest(message=message):
                 np.savez(npz, **variant)

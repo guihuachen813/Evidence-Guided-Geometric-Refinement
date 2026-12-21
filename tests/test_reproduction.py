@@ -22,7 +22,7 @@ class ReproductionTests(unittest.TestCase):
         torch.set_num_threads(2)
         torch.manual_seed(42)
 
-    def test_integer_descriptor_uses_same_pixel_for_mask_and_pool(self):
+    def test_descriptor_uses_same_pixel_for_mask_and_pool(self):
         from mechloc.descriptor import SL, build_descriptor, regions
         b = torch.tensor([3, 3, 4, 4], dtype=torch.float32) / 224
         m = torch.zeros(224, 224)
@@ -54,7 +54,7 @@ class ReproductionTests(unittest.TestCase):
     def test_descriptor_pooling_uses_integer_base_and_union_bounds(self):
         from mechloc.descriptor import SL, build_descriptor, regions
         size = 224
-        # These left/top and right/bottom endpoints exposed floating-point floor/ceil drift.
+        # Left/top and right/bottom endpoints both lie on the pixel grid.
         b_geo = torch.tensor([31, 62, 57, 114], dtype=torch.float32) / size
         b_resp = torch.tensor([33, 64, 57, 121], dtype=torch.float32) / size
         photo = torch.rand(size, size)
@@ -73,20 +73,22 @@ class ReproductionTests(unittest.TestCase):
             want = torch.nn.functional.adaptive_avg_pool2d(crop[None, None], 4).flatten()
             torch.testing.assert_close(z[lo:hi], want, rtol=0, atol=0)
 
-    def test_split_audit_uses_original_identity_and_keeps_unavailable_roles(self):
-        from mechloc.audit_partitions import FIELDS, audit
+    def test_split_audit_uses_original_identity_and_requires_all_roles(self):
+        from mechloc.audit_partitions import FIELDS, ROLES, SETTINGS, audit
         setting = 'P70-to-R80'
-        rows = [(setting, 'evaluation', 'CheXpert', '001', '010'),
-                (setting, 'geo_student', 'CheXpert', '002', '010'),
-                (setting, 'refiner', 'VinDr', '001', '010'),
-                (setting, 'unlabeled_target', 'CheXpert', '001', '010')]
+        rows = [(s, role, 'CheXpert', f'{s}-{role}-1', f'{s}-{role}-1') for s in SETTINGS for role in ROLES]
+        rows += [(setting, 'geo_student', 'CheXpert', f'{setting}-geo_student-2', f'{setting}-evaluation-1'),
+                 (setting, 'unlabeled_target', 'CheXpert', f'{setting}-evaluation-1', f'{setting}-evaluation-1')]
         d = pd.DataFrame(rows, columns=FIELDS)
-        out = audit(d)[setting]
-        self.assertEqual(out['geo_student']['group_overlap'], 1)
-        self.assertEqual(out['geo_student']['image_overlap'], 0)
-        self.assertEqual(out['refiner']['group_overlap'], 0)
-        self.assertEqual(out['unlabeled_target']['image_overlap'], 1)
-        self.assertEqual(out['digital_teacher']['status'], 'not_audited')
+        out = audit(d)
+        self.assertEqual(out[setting]['geo_student']['group_overlap'], 1)
+        self.assertEqual(out[setting]['geo_student']['image_overlap'], 0)
+        self.assertEqual(out[setting]['refiner']['group_overlap'], 0)
+        self.assertEqual(out[setting]['refiner']['image_overlap'], 0)
+        self.assertEqual(out[setting]['unlabeled_target']['image_overlap'], 1)
+        self.assertEqual(out[setting]['evaluation']['images'], 1)
+        with self.assertRaisesRegex(ValueError, 'missing roles'):
+            audit(d[d.role != 'digital_teacher'])
 
     def test_nullable_metrics_fail_before_seed_average(self):
         from mechloc.stats import paired_intervals
@@ -212,10 +214,14 @@ class ReproductionTests(unittest.TestCase):
         samples += [('B', f, 'p', 0.) for f in ('cardi', 'eff', 'atel')]
         d = pd.DataFrame(samples, columns=['ds', 'finding', 'key', 'iou'])
         self.assertAlmostEqual(aggregate(d), .25)
-        self.assertAlmostEqual(aggregate(d.assign(finding=pd.Categorical(
-            d.finding, categories=['cardi', 'eff', 'atel', 'ede', 'unused']))), .25)
-        with self.assertRaises(ValueError):
-            aggregate(d[d.finding != 'ede'], expected_findings=['cardi', 'eff', 'atel', 'ede'])
+        # Views of one key average first; sources weigh equally within a finding.
+        views = pd.DataFrame([('A', 'cardi', 'p', 'k1', 0.), ('A', 'cardi', 'p', 'k2', 0.),
+                              ('B', 'cardi', 'p', 'k1', 1.),
+                              ('A', 'eff', 'p', 'k1', .5), ('B', 'eff', 'p', 'k1', .5),
+                              ('A', 'atel', 'p', 'k1', 0.), ('B', 'atel', 'p', 'k1', 0.),
+                              ('A', 'ede', 'p', 'k1', 0.), ('B', 'ede', 'p', 'k1', 0.)],
+                             columns=['ds', 'finding', 'patient', 'key', 'iou'])
+        self.assertAlmostEqual(aggregate(views, key='patient'), (.5 + .5) / 4)
         pairs = pd.concat([d.assign(arm='EGRLoc'), d.assign(arm='LayerCAM', iou=0.)])
         self.assertAlmostEqual(paired_bootstrap(pairs)['ci_low'], .25)
 
@@ -293,7 +299,7 @@ class ReproductionTests(unittest.TestCase):
                               train=[False, True])).to_csv(d/'meta.csv', index=False)
             np.savez(d/'evidence.npz', z=np.stack([np.zeros(87), np.ones(87)]),
                      sample_ids=np.array([['A','k0','cardi'], ['A','k1','cardi']]),
-                     descriptor_version='integer-half-open-v2', grid_size=224,
+                     grid_size=224,
                      b_geo=np.tile(np.array([45,45,134,134])/224, (2,1)),
                      b_resp=np.tile(np.array([45,45,134,134])/224, (2,1)))
             with self.assertWarns(UserWarning):

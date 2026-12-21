@@ -4,7 +4,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from mechloc.descriptor import DEFAULT_DESCRIPTOR as DESCRIPTOR_VERSION
 from mechloc.metrics import SIZE
 
 SAMPLE_KEY = ("ds", "key", "finding")
@@ -32,11 +31,11 @@ def sample_ids(frame):
     return frame[list(SAMPLE_KEY)].to_numpy(dtype=str)
 
 
-def read_keyed_arrays(path: Path, frame, fields, *, evidence=False, version=DESCRIPTOR_VERSION):
+def read_keyed_arrays(path: Path, frame, fields, *, evidence=False):
     with np.load(path, allow_pickle=False) as archive:
         required = {"sample_ids", *fields}
         if evidence:
-            required.update(("descriptor_version", "grid_size"))
+            required.add("grid_size")
         missing = required - set(archive.files)
         if missing:
             raise ValueError(f"NPZ is missing {sorted(missing)}; rebuild the keyed cache")
@@ -55,9 +54,7 @@ def read_keyed_arrays(path: Path, frame, fields, *, evidence=False, version=DESC
         if missing_keys or extra_keys:
             raise ValueError(f"CSV/NPZ sample key mismatch: {len(missing_keys)} missing, {len(extra_keys)} extra")
         if evidence:
-            declared, grid = archive["descriptor_version"], archive["grid_size"]
-            if declared.shape != () or declared.item() != version:
-                raise ValueError(f"descriptor_version must be {version!r}")
+            grid = archive["grid_size"]
             if grid.shape != () or grid.dtype.kind not in "iu" or grid.item() != SIZE:
                 raise ValueError(f"grid_size must be the integer {SIZE}")
         order = np.array([positions[key] for key in table_keys], dtype=np.intp)

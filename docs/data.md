@@ -31,10 +31,10 @@ the 224 × 224 photograph grid.
 ## Reference boxes
 
 P0 (CheXpert/CheXlocalize) masks and P1 (VinDr) boxes are propagated through the registered
-homography and are therefore photograph-space *reference annotations*, not independent manual
-drawings in photograph space. The P70 reader study also evaluates localization against independently drawn boxes.
+homography to the photograph space as the reference annotations for evaluation. See Section 4.1
+of the paper for the reference-agreement analysis.
 
 ## What this repository redistributes
 
-The public repository distributes code. Images, pair manifests, homographies, per-record
-descriptors, predictions and study checkpoints are not included.
+The public repository distributes code. Data files, pair manifests, homographies, per-record
+descriptors, predictions and study checkpoints are obtained from the original sources.

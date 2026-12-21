@@ -40,9 +40,8 @@ def prepare_targets(f_clean, classifier, homographies, finding, cls=1, size=224,
                     support_photo=None, teacher_prob=None):
     """CAM and prior warped from digital to photo space, or supplied photo masks.
 
-    For historical CXP, supply the original photo MedSAM support masks. If
-    the digital features were cached in float16, supply the teacher probability
-    computed before cache quantization for exact probability supervision.
+    For CXP, supply the photo-space MedSAM support masks. ``teacher_prob``
+    optionally supplies teacher probabilities computed before cache quantization.
     """
     if len(f_clean) != len(homographies) or not len(f_clean):
         raise ValueError('one registered homography is required for each clean feature map')
@@ -84,9 +83,9 @@ def main():
                                 not ((0 <= cam) & (cam <= 1)).all()):
             ap.error('teacher_cam must contain N finite 224×224 maps in [0,1]')
         if args.cohort == 'CXP' and support is None:
-            ap.error('historical CXP uses cached photograph-space MedSAM support masks')
+            ap.error('CXP requires photograph-space MedSAM support masks (support_photo)')
         if args.cohort != 'CXP' and support is not None:
-            ap.error('P70/R80 use the registered digital rectangle priors')
+            ap.error('P70/R80 use the registered digital rectangle prior; omit support_photo')
         if support is not None and (support.ndim != 3 or len(support) != n or
                                     not np.isfinite(support).all() or not ((0 <= support) & (support <= 1)).all()):
             ap.error('support_photo must contain N finite masks in [0,1]')

@@ -1,4 +1,4 @@
-"""Audit fitting/evaluation identity intersections; report counts without IDs."""
+"""Check fitting/evaluation identity separation; report counts without IDs."""
 from __future__ import annotations
 
 import argparse
@@ -30,15 +30,15 @@ def audit(frame):
     output = {}
     for setting in SETTINGS:
         parts = {role: d for role, d in frame.loc[frame.setting.eq(setting)].groupby("role")}
-        test = parts.get("evaluation")
+        missing = [role for role in ROLES if role not in parts]
+        if missing:
+            raise ValueError(f"{setting}: manifest is missing roles {missing}")
+        test = parts["evaluation"]
         out = {}
         for role in ROLES:
-            part = parts.get(role)
-            if part is None:
-                out[role] = {"status": "not_audited"}
-                continue
+            part = parts[role]
             row = {"images": len(keyset(part, "image_id")), "groups": len(keyset(part, "group_id"))}
-            if role != "evaluation" and test is not None:
+            if role != "evaluation":
                 row.update({f"{unit}_overlap": len(keyset(part, col) & keyset(test, col))
                             for unit, col in [("image", "image_id"), ("group", "group_id")]})
             out[role] = row

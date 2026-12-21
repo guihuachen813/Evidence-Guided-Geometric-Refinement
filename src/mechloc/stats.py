@@ -8,6 +8,7 @@ import pandas as pd
 
 
 def _weights(cells: pd.MultiIndex) -> np.ndarray:
+    """Equal weight per finding; equal weight per source within each finding."""
     if not len(cells):
         raise ValueError('no eligible source–finding cells')
     fs = cells.get_level_values('finding')
@@ -24,7 +25,8 @@ def _check_findings(cells, expected_findings):
 
 def aggregate(df: pd.DataFrame, metric: str = 'iou', key: str | None = None, *,
               expected_findings=None) -> float:
-    """Average views within group, groups within cell, sources within finding.
+    """Average views within each grouping key, keys within each digital source,
+    sources within each finding, and the four findings equally.
 
     Pass ``key='pid'`` when the grouping key and photograph ID differ.
     Give each finding equal weight. Supply expected_findings for complete reports.

@@ -68,7 +68,7 @@ def fit_control(frame, features, initial, finding, *, seed=42, max_epochs=300):
             if va is not None and ep % 5 == 0:
                 with torch.no_grad():
                     raw = to_corners(model(feature[va])).numpy()
-                # Historical selection quantizes float32 corners before scoring.
+                # Epoch selection quantizes float32 corners before scoring.
                 pixel = raw * SIZE
                 lo = np.clip(np.rint(pixel[:, :2]), 0, SIZE-2)
                 hi = np.clip(np.rint(pixel[:, 2:]), lo+1, SIZE)
@@ -107,10 +107,10 @@ def main():
     frame = read_samples(args.samples, required=('patient','gt','train'))
     feat = read_keyed_arrays(args.features, frame, ('f_photo',))['f_photo']
     initial = torch.load(args.initial, map_location='cpu', weights_only=True)
-    model, audit = fit_control(frame, feat, initial, args.finding, seed=args.seed, max_epochs=args.max_epochs)
+    model, log = fit_control(frame, feat, initial, args.finding, seed=args.seed, max_epochs=args.max_epochs)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(model.state_dict(), args.out)
-    args.out.with_suffix('.json').write_text(json.dumps(audit, indent=2)+'\n')
+    args.out.with_suffix('.json').write_text(json.dumps(log, indent=2)+'\n')
 
 
 if __name__ == '__main__':

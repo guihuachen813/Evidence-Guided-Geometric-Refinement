@@ -13,6 +13,8 @@ The descriptor has 87 values, in the following order:
   the union of the two boxes (16 values).
 * ``pool(M | U)``: the same pooling of the RespAlign response map (16 values).
 
+Box endpoints are converted once to integer half-open pixel coordinates; the
+region masks and the pooling crops use the same integer bounds.
 """
 from __future__ import annotations
 
@@ -21,9 +23,6 @@ import torch.nn.functional as F
 
 EPS = 1e-9
 N_FEATURES = 87
-INTEGER_DESCRIPTOR = "integer-half-open-v2"
-DESCRIPTOR_VERSIONS = (INTEGER_DESCRIPTOR,)
-DEFAULT_DESCRIPTOR = INTEGER_DESCRIPTOR
 
 # Evidence groups in descriptor order.
 SL = {
@@ -39,7 +38,7 @@ def _integer_box(box, size):
     pixels = box.double() * size
     rounded = pixels.round()
     if not torch.isfinite(pixels).all() or (pixels - rounded).abs().max() > size * 6e-8:
-        raise ValueError("integer descriptor requires boxes quantized on the image grid")
+        raise ValueError("descriptor requires boxes quantized on the image grid")
     if ((rounded < 0) | (rounded > size)).any() or not (rounded[2:] > rounded[:2]).all():
         raise ValueError("invalid half-open pixel box")
     return rounded.long()
@@ -53,13 +52,6 @@ def _region_masks(r, g):
     return [r, g, r & g, r & ~g, g & ~r, r | g]
 
 
-def regions(b_resp: torch.Tensor, b_geo: torch.Tensor, size: int, *, version=DEFAULT_DESCRIPTOR):
-    """Boolean masks for the six evidence regions on the `size` grid."""
-    if version == INTEGER_DESCRIPTOR:
-        return _pixel_regions(_integer_box(b_resp, size), _integer_box(b_geo, size), size)
-    raise ValueError(f"unknown descriptor version: {version}")
-
-
 def _pixel_regions(b_resp, b_geo, size):
     xy = torch.arange(size, device=b_geo.device)
 
@@ -69,6 +61,11 @@ def _pixel_regions(b_resp, b_geo, size):
         return y[:, None] & x[None, :]
 
     return _region_masks(mask(b_resp), mask(b_geo))
+
+
+def regions(b_resp: torch.Tensor, b_geo: torch.Tensor, size: int):
+    """Boolean masks for the six evidence regions on the `size` grid."""
+    return _pixel_regions(_integer_box(b_resp, size), _integer_box(b_geo, size), size)
 
 
 def region_stats(M: torch.Tensor, masks) -> torch.Tensor:
@@ -112,37 +109,32 @@ def _pool_pixels(image, bounds, grid=4):
     return F.adaptive_avg_pool2d(crop, grid).flatten()
 
 
-def _crop_pool(image: torch.Tensor, box: torch.Tensor, grid: int = 4, *, version=DEFAULT_DESCRIPTOR) -> torch.Tensor:
-    """4x4 average pooling inside a normalized box of an H x W image."""
+def _crop_pool(image: torch.Tensor, box: torch.Tensor, grid: int = 4) -> torch.Tensor:
+    """4x4 average pooling inside a normalized box of an H x H image."""
     H, W = image.shape
-    if version == INTEGER_DESCRIPTOR:
-        if H != W:
-            raise ValueError("integer descriptor needs a square image grid")
-        return _pool_pixels(image, _integer_box(box, H).tolist(), grid)
-    raise ValueError(f"unknown descriptor version: {version}")
+    if H != W:
+        raise ValueError("descriptor needs a square image grid")
+    return _pool_pixels(image, _integer_box(box, H).tolist(), grid)
 
 
 def build_descriptor(photo: torch.Tensor, response: torch.Tensor,
-                     b_resp: torch.Tensor, b_geo: torch.Tensor, *, version=DEFAULT_DESCRIPTOR) -> torch.Tensor:
+                     b_resp: torch.Tensor, b_geo: torch.Tensor) -> torch.Tensor:
     """Assemble the 87-value descriptor.
 
     photo:    (H, W) grayscale photograph in [0, 1]
     response: (H, W) normalized RespAlign map
-    b_resp, b_geo: normalized (x0, y0, x1, y1), grid-quantized for v2
+    b_resp, b_geo: normalized (x0, y0, x1, y1), quantized on the image grid
     """
     if photo.ndim != 2 or photo.shape != response.shape or photo.shape[0] != photo.shape[1]:
         raise ValueError("photo and response must share a square grid")
     size = photo.shape[0]
-    if version == INTEGER_DESCRIPTOR:
-        # Convert each endpoint once; masks and pooling share these bounds.
-        resp_px, geo_px = _integer_box(b_resp, size), _integer_box(b_geo, size)
-        masks = _pixel_regions(resp_px, geo_px, size)
-        union_px = _union_box(resp_px, geo_px).tolist()
-        J_G = _pool_pixels(photo, geo_px.tolist())
-        J_U = _pool_pixels(photo, union_px)
-        M_U = _pool_pixels(response, union_px)
-    else:
-        raise ValueError(f"unknown descriptor version: {version}")
+    # Convert each endpoint once; masks and pooling share these bounds.
+    resp_px, geo_px = _integer_box(b_resp, size), _integer_box(b_geo, size)
+    masks = _pixel_regions(resp_px, geo_px, size)
+    union_px = _union_box(resp_px, geo_px).tolist()
+    J_G = _pool_pixels(photo, geo_px.tolist())
+    J_U = _pool_pixels(photo, union_px)
+    M_U = _pool_pixels(response, union_px)
     return torch.cat([
         J_G, geometry_vector(b_resp, b_geo), region_stats(response, masks), J_U, M_U,
     ]).float()  # 16 + 15 + 24 + 16 + 16 = 87

@@ -8,7 +8,7 @@ EGRLoc predicts a finding-specific box in a photograph of a displayed chest radi
 | **RespAlign** | Paired response distillation; late LayerCAM-style readout at inference | Response map `M` and decoded box `b_R` |
 | **EviRefine** | Bounded correction using box agreement, response statistics and local appearance | Refined box |
 
-This repository implements the three stages and their evaluation on prepared inputs. The [data guide](docs/data.md) describes the cohorts, supervision and access conditions.
+This repository provides component implementations and entry points for prepared inputs. The [data guide](docs/data.md) describes the cohorts, supervision and access conditions.
 
 ## Install and check
 
@@ -18,7 +18,7 @@ python examples/synthetic_check.py
 PYTHONPATH=src python -m unittest discover -s tests -v
 ```
 
-For fixed CPU test dependencies, see [the environment notes](docs/environment.md) and inline comments in [requirements-reproduction.txt](requirements-reproduction.txt).
+For fixed CPU test dependencies, see [the environment notes](docs/environment.md) and [requirements-reproduction.txt](requirements-reproduction.txt).
 
 ## GeoDistill
 
@@ -34,8 +34,8 @@ python src/mechloc/train_geodistill.py student --data registered_train.npz \
 
 - Both NPZ files contain `f_clean` `(N,C,H,W)` and `group` `(N,)` of Unicode
   grouping IDs (namespace IDs by digital source if needed). Supply a boolean
-  `dev` vector for the historical train/dev split, or omit it for a seeded
-  approximately 80/20 group split. The outer evaluation set must remain separate.
+  `dev` vector for the train/dev split, or omit it for a seeded
+  approximately 80/20 group split. Evaluation data are held out separately.
 - Teacher NPZ: `boxes` `(N,4)` are normalized digital expert corners
   `(x0,y0,x1,y1)` with positive area and exclusive upper bounds.
 - Student NPZ: `f_photo` matches `f_clean` row for row; `H` `(N,3,3)` maps
@@ -46,11 +46,8 @@ python src/mechloc/train_geodistill.py student --data registered_train.npz \
 Both stages use full-batch Adam with grouped early stopping. The validation
 loss uses upright features; training pairs original and width-flipped cached
 features with the corresponding original and reflected corner targets.
-Pointwise operations followed by global average pooling give the same box
-for both feature orders. The two targets therefore supervise one prediction.
 The entry point saves `GeoHead.state_dict()`; use `to_corners(head(features))` to
-obtain predictions. It does not perform image registration, backbone fitting,
-or cohort-specific cross-fitting; those partitions must be prepared separately.
+obtain predictions.
 
 ## RespAlign
 
@@ -61,14 +58,14 @@ python src/mechloc/train_respalign.py --cohort P70 --finding cardi \
     --pairs registered_train_pairs.npz --out checkpoints/cardio_adapter.pt
 ```
 
-Run once for `cardi` and once for `eff`; reuse the effusion adapter for atelectasis and edema. The archive must contain **training pairs only**, in their training-cache order:
+Run once for `cardi` and once for `eff`; reuse the effusion adapter for atelectasis and edema. The archive contains training pairs in their training-cache order:
 
 - `f_photo`, `f_clean`: matching `(N,C,H,W)` raw frozen `model.features` tensors, without the final torchvision forward-path ReLU; `classifier_weight` `(2,C)` and `classifier_bias` `(2,)` from the matching frozen two-class head. The positive class is index 1.
 - `H`: `(N,3,3)` digital-to-photo homographies at 224×224. The trainer bilinearly warps teacher CAMs and uses nearest-neighbor transport for the digital rectangle support prior (P70/R80).
 - `support_photo` is required for CXP: supply the photograph-space MedSAM support masks in pair order. It is not used for P70/R80.
 - `teacher_prob` `(N,)` can preserve teacher scores computed before cache quantization; `teacher_cam` `(N,224,224)` can supply the original registered targets, including the zero maps in the CXP training cache.
 
-The objective uses 1.5× paired CAM MSE, positive-class probability MSE, outside-support activation and clean-CAM preservation. The 1.5 weight combines the upright (1.0) and reflected (0.5) CAM terms: the pointwise adapter and training CAM commute with horizontal feature flips, and jointly flipping the response and target preserves MSE. Training defaults to Adam, 40 epochs, batches of 32 and learning rate `1e-3`. The identity weight is 0 for cardiomegaly and 0.5 for effusion. The front-end training seed is fixed by default; the five-seed refinement protocol below does not refit the branches.
+The objective uses 1.5× paired CAM MSE, positive-class probability MSE, outside-support activation and clean-CAM preservation. The 1.5 weight combines the upright (1.0) and reflected (0.5) CAM terms: the pointwise adapter and training CAM commute with horizontal feature flips, and jointly flipping the response and target preserves MSE. Training defaults to Adam, 40 epochs, batches of 32 and learning rate `1e-3`. The identity weight is 0 for cardiomegaly and 0.5 for effusion. The front-end training seed is fixed by default; the five-seed protocol below varies refinement fitting with both branches fixed.
 
 ## EviRefine and threshold evaluation
 
@@ -96,14 +93,9 @@ scores, explicitly set identity columns to string dtype as well.
 
 `prepare_evidence.py` decodes response boxes at 0.45 and quantizes GeoDistill
 boxes on the 224-pixel grid before using the same descriptor extraction as
-threshold evaluation. Its output records `grid_size=224` and defaults to
-`descriptor_version=integer-half-open-v2`; training validates those fields and
-that the box endpoints lie on the pixel grid. Region masks and pooling crops
-use the same integer half-open coordinates. Generate the evidence cache and
-fit the refiner with this descriptor before evaluation. The evaluator requires
-a matching checkpoint tag. The archived study used floating-point endpoints.
-Integer bounds can shift a crop or mask by one pixel, so comparisons between
-extractors require the same inputs and a separate evaluation.
+threshold evaluation. Its output records `grid_size=224`; training validates
+that field and that the box endpoints lie on the pixel grid. Region masks and
+pooling crops use the same integer half-open coordinates.
 
 The evaluator reruns response-box decoding, descriptor construction and refinement at each of the 19 decode thresholds (`0.05` to `0.95`). It reports per-photo fixed IoU, NCD and IoR at `0.45` plus O-IoU (maximum) and T-IoU (mean) over the sweep. IoU and IoR independently maximize overlap over valid reference boxes. NCD uses a highest-IoU reference, breaking ties by the smaller normalized center distance. `metrics.acc_curve` is a separate success curve over IoU decision thresholds for fixed predictions.
 
@@ -153,10 +145,8 @@ ci = paired_intervals(scores, ['iou45', 'o_iou', 't_iou', 'ncd', 'ior'],
                       expected_findings=['cardi', 'eff', 'atel', 'ede'])
 ```
 
-Each expected seed must occur exactly once per photograph–finding–arm, with finite scores before averaging.
-
-In exploratory partial data, the function warns about incomplete pairs and excludes unsupported cells consistently from point and interval; draws omitting an eligible cell are redrawn within that source.
+Each expected seed must occur exactly once per photograph–finding–arm, with finite scores before averaging. Incomplete pairs are excluded consistently from the point estimate and the interval; draws omitting an eligible cell are redrawn within that source.
 
 ## Data and license
 
-See [data access and reference annotations](docs/data.md). Requests for the collected photographs are subject to authorization for the relevant source datasets and applicable provider terms. No research data or fitted checkpoints are redistributed in the public repository. The repository code is licensed under the [MIT License](LICENSE). This license does not grant rights to third-party datasets, photographs, or model weights.
+See [data access and reference annotations](docs/data.md). Requests for the collected photographs are subject to authorization for the relevant source datasets and applicable provider terms. Research data and fitted checkpoints are not redistributed. The repository code is licensed under the [MIT License](LICENSE).
