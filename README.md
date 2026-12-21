@@ -65,8 +65,7 @@ Run once for `cardi` and once for `eff`; reuse the effusion adapter for atelecta
 - `support_photo` is required for CXP: supply the photograph-space MedSAM support masks in pair order. It is not used for P70/R80.
 - `teacher_prob` `(N,)` can preserve teacher scores computed before cache quantization; `teacher_cam` `(N,224,224)` can supply the original registered targets, including the zero maps in the CXP training cache.
 
-The objective uses 1.5× paired CAM MSE, positive-class probability MSE, outside-support activation and clean-CAM preservation. The 1.5 weight combines the upright (1.0) and reflected (0.5) CAM terms: the pointwise adapter and training CAM commute with horizontal feature flips, and jointly flipping the response and target preserves MSE. Training defaults to Adam, 40 epochs, batches of 32 and learning rate `1e-3`. The identity weight is 0 for cardiomegaly and 0.5 for effusion. The front-end training seed is fixed by default; the five-seed protocol below varies refinement fitting with both branches fixed.
-
+The objective uses 1.5× paired CAM MSE, positive-class probability MSE, outside-support activation and clean-CAM preservation. The 1.5 weight combines the upright (1.0) and reflected (0.5) CAM terms: the pointwise adapter and training CAM commute with horizontal feature flips, and jointly flipping the response and target preserves MSE. Training defaults to Adam, 40 epochs, batches of 32 and learning rate `1e-3`. The identity weight is 0 for cardiomegaly and 0.5 for effusion. The front-end training seed is fixed by default.
 ## EviRefine and threshold evaluation
 
 ```bash
