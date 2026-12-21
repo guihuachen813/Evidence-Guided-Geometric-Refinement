@@ -23,19 +23,16 @@ class ReproductionTests(unittest.TestCase):
         torch.manual_seed(42)
 
     def test_integer_descriptor_uses_same_pixel_for_mask_and_pool(self):
-        from mechloc.descriptor import LEGACY_DESCRIPTOR, SL, build_descriptor, regions
+        from mechloc.descriptor import SL, build_descriptor, regions
         b = torch.tensor([3, 3, 4, 4], dtype=torch.float32) / 224
         m = torch.zeros(224, 224)
         m[3, 3] = 1
-        self.assertEqual(regions(b, b, 224, version=LEGACY_DESCRIPTOR)[0].nonzero().tolist(), [[4, 4]])
         self.assertEqual(regions(b, b, 224)[0].nonzero().tolist(), [[3, 3]])
         z = build_descriptor(m, m, b, b)
         for group in ('J_G', 'J_U', 'M_U'):
             lo, hi = SL[group]
             torch.testing.assert_close(z[lo:hi], torch.ones(16))
         torch.testing.assert_close(z[32:35], torch.ones(3))
-        legacy = build_descriptor(m, m, b, b, version=LEGACY_DESCRIPTOR)
-        torch.testing.assert_close(legacy[32:35], torch.zeros(3))
         with self.assertRaisesRegex(ValueError, 'quantized'):
             build_descriptor(m, m, b, b + .0001)
 
@@ -57,7 +54,7 @@ class ReproductionTests(unittest.TestCase):
     def test_descriptor_pooling_uses_integer_base_and_union_bounds(self):
         from mechloc.descriptor import SL, build_descriptor, regions
         size = 224
-        # These left/top and right/bottom endpoints exposed legacy floor/ceil drift.
+        # These left/top and right/bottom endpoints exposed floating-point floor/ceil drift.
         b_geo = torch.tensor([31, 62, 57, 114], dtype=torch.float32) / size
         b_resp = torch.tensor([33, 64, 57, 121], dtype=torch.float32) / size
         photo = torch.rand(size, size)
@@ -200,12 +197,25 @@ class ReproductionTests(unittest.TestCase):
                     threshold_ious(predict, [[.1, .2, .7, .8]])
                 self.assertEqual(calls, [.05])
 
+    def test_view_group_source_finding_order(self):
+        rows = [('A', 'cardi', 'a', 1.), ('A', 'cardi', 'a', 1.),
+                ('A', 'cardi', 'b', 0.), ('B', 'cardi', 'c', 0.)]
+        rows.extend(('A', f, 'a', 0.) for f in ['eff', 'atel', 'ede'])
+        d = pd.DataFrame(rows, columns=['ds', 'finding', 'patient', 'iou'])
+        d['key'] = range(len(d))
+        self.assertAlmostEqual(aggregate(d), .0625)
+        pairs = pd.concat([d.assign(arm='EGRLoc'), d.assign(arm='LayerCAM', iou=0.)])
+        self.assertAlmostEqual(paired_bootstrap(pairs)['delta'], .0625)
+
     def test_equal_findings(self):
         samples = [('A', f, 'p', float(f == 'ede')) for f in ('cardi', 'eff', 'atel', 'ede')]
         samples += [('B', f, 'p', 0.) for f in ('cardi', 'eff', 'atel')]
         d = pd.DataFrame(samples, columns=['ds', 'finding', 'key', 'iou'])
         self.assertAlmostEqual(aggregate(d), .25)
-        self.assertAlmostEqual(aggregate(d, weighting='cell'), 1/7)
+        self.assertAlmostEqual(aggregate(d.assign(finding=pd.Categorical(
+            d.finding, categories=['cardi', 'eff', 'atel', 'ede', 'unused']))), .25)
+        with self.assertRaises(ValueError):
+            aggregate(d[d.finding != 'ede'], expected_findings=['cardi', 'eff', 'atel', 'ede'])
         pairs = pd.concat([d.assign(arm='EGRLoc'), d.assign(arm='LayerCAM', iou=0.)])
         self.assertAlmostEqual(paired_bootstrap(pairs)['ci_low'], .25)
 

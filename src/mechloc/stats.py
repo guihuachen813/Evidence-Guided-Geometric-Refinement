@@ -7,15 +7,11 @@ import numpy as np
 import pandas as pd
 
 
-def _weights(cells: pd.MultiIndex, weighting: str) -> np.ndarray:
+def _weights(cells: pd.MultiIndex) -> np.ndarray:
     if not len(cells):
         raise ValueError('no eligible source–finding cells')
-    if weighting == 'cell':
-        return np.full(len(cells), 1 / len(cells))
-    if weighting != 'finding':
-        raise ValueError("weighting must be 'finding' or 'cell'")
     fs = cells.get_level_values('finding')
-    counts = fs.value_counts()
+    counts = pd.Series(fs.to_numpy()).value_counts()
     return 1 / (len(counts) * counts.loc[fs].to_numpy())
 
 
@@ -26,26 +22,28 @@ def _check_findings(cells, expected_findings):
             raise ValueError(f'eligible findings {sorted(actual)} differ from expected {sorted(expected_findings)}')
 
 
-def aggregate(df: pd.DataFrame, metric: str = 'iou', key: str = 'key', *,
-              weighting: str = 'finding', expected_findings=None) -> float:
+def aggregate(df: pd.DataFrame, metric: str = 'iou', key: str | None = None, *,
+              expected_findings=None) -> float:
     """Average views within group, groups within cell, sources within finding.
 
-    Pass ``key='pid'`` when the grouping key and photograph ID differ. Use
-    ``weighting='cell'`` for the historical transfer/GT-control summaries.
+    Pass ``key='pid'`` when the grouping key and photograph ID differ.
+    Give each finding equal weight. Supply expected_findings for complete reports.
     Filter to one setting, method and (if applicable) seed before calling.
     """
+    if key is None:
+        key = 'patient' if 'patient' in df else 'key'
     data = df.loc[np.isfinite(df[metric]), ['ds', 'finding', key, metric]]
     if data[['ds', 'finding', key]].isna().any().any():
         raise ValueError('missing source, finding or group identifier')
     cells = data.groupby(['ds', 'finding', key], observed=True)[metric].mean()
     cells = cells.groupby(level=['ds', 'finding'], observed=True).mean()
     _check_findings(cells.index, expected_findings)
-    return float(cells.to_numpy() @ _weights(cells.index, weighting))
+    return float(cells.to_numpy() @ _weights(cells.index))
 
 
 def paired_intervals(df: pd.DataFrame, metrics, *, full: str = 'EGRLoc',
-                     base: str = 'LayerCAM', group: str = 'key', photo: str | None = None,
-                     weighting: str = 'finding', expected_findings=None,
+                     base: str = 'LayerCAM', group: str | None = None, photo: str | None = None,
+                     expected_findings=None,
                      strict_pairs: bool = False, expected_seeds=None,
                      n: int = 4000, seed: int = 20261121) -> pd.DataFrame:
     """Paired intervals for one setting, sharing group multiplicities by source.
@@ -60,6 +58,10 @@ def paired_intervals(df: pd.DataFrame, metrics, *, full: str = 'EGRLoc',
     no explicit set is supplied. Provide all five seeds to detect globally
     absent runs as well.
     """
+    if group is None:
+        group = 'patient' if 'patient' in df else 'key'
+    if photo is None and 'key' in df:
+        photo = 'key'
     metrics = list(metrics)
     if full == base or n < 1 or not metrics or len(set(metrics)) != len(metrics):
         raise ValueError('distinct arms and metrics and a positive replicate count are required')
@@ -111,7 +113,7 @@ def paired_intervals(df: pd.DataFrame, metrics, *, full: str = 'EGRLoc',
     for m in metrics:
         eligible = cells[m].dropna()
         _check_findings(eligible.index, expected_findings)
-        w = _weights(eligible.index, weighting)
+        w = _weights(eligible.index)
         point.append(float(eligible.to_numpy() @ w))
         cell_counts.append(len(eligible))
         weights[m] = dict(zip(eligible.index, w))

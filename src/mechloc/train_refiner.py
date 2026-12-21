@@ -162,7 +162,7 @@ def main():
     ap.add_argument("--features", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--seeds", default="42,7,13,17,29")
-    ap.add_argument("--arm", choices=(*ARMS, "constant_residual"), default="complete")
+    ap.add_argument("--arm", choices=tuple(ARMS), default="complete")
     ap.add_argument("--folds", type=int, default=3)
     ap.add_argument("--max-epochs", type=int, default=300)
     ap.add_argument("--descriptor-version", choices=DESCRIPTOR_VERSIONS, default=DESCRIPTOR_VERSION)

@@ -12,7 +12,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mechloc.cache_io import DESCRIPTOR_VERSION, read_samples  # noqa: E402
-from mechloc.descriptor import ARMS, DESCRIPTOR_VERSIONS, LEGACY_DESCRIPTOR, N_FEATURES, apply_arm  # noqa: E402
+from mechloc.descriptor import ARMS, DESCRIPTOR_VERSIONS, N_FEATURES, apply_arm  # noqa: E402
 from mechloc.prepare_evidence import evidence_at, load_maps, quantize_geo  # noqa: E402
 from mechloc.metrics import SIZE, threshold_ious, valid_references  # noqa: E402
 from mechloc.refiner import EviRefine, FINDINGS  # noqa: E402
@@ -51,8 +51,7 @@ def main():
     photos, responses, b_geo = load_maps(args.maps, frame)
     n = len(frame)
     ck = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
-    # Untagged checkpoints predate integer pixel sampling.
-    version = ck.get('descriptor_version', LEGACY_DESCRIPTOR)
+    version = ck.get('descriptor_version')
     if version not in DESCRIPTOR_VERSIONS or ck.get('grid_size', SIZE) != SIZE:
         ap.error('checkpoint does not match this descriptor version or grid size')
     model = EviRefine(arms=ck.get('arm', 'complete')).eval()

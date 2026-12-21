@@ -8,7 +8,7 @@ EGRLoc predicts a finding-specific box in a photograph of a displayed chest radi
 | **RespAlign** | Paired response distillation; late LayerCAM-style readout at inference | Response map `M` and decoded box `b_R` |
 | **EviRefine** | Bounded correction using box agreement, response statistics and local appearance | Refined box |
 
-This repository provides component implementations and entry points for prepared inputs. It does not ship the original data, cohort splits, fitted checkpoints, study caches or baseline training pipelines needed to regenerate all manuscript tables from raw images.
+This repository implements the three stages and their evaluation on prepared inputs. The [data guide](docs/data.md) describes the cohorts, supervision and access conditions.
 
 ## Install and check
 
@@ -45,7 +45,10 @@ python src/mechloc/train_geodistill.py student --data registered_train.npz \
 
 Both stages use full-batch Adam with grouped early stopping. The validation
 loss uses upright features; training pairs original and width-flipped cached
-features with the corresponding original and reflected corner targets. The
+features with the corresponding original and reflected corner targets.
+Pointwise operations followed by global average pooling give the same box
+for both feature orders. The two targets therefore supervise one prediction.
+The
 entry point saves `GeoHead.state_dict()`; use `to_corners(head(features))` to
 obtain predictions. It does not perform image registration, backbone fitting,
 or cohort-specific cross-fitting; those partitions must be prepared separately.
@@ -81,7 +84,7 @@ python src/mechloc/evaluate_thresholds.py --samples heldout.csv \
 
 The CSV uses `ds`, `finding`, `patient` (the grouping ID), `key` (photo ID), `gt` (JSON list of 224-grid pixel boxes with exclusive upper bounds), and `train` for fitting. The training archive uses `z` (87 raw descriptor values), `b_geo` and `b_resp` (normalized corner boxes). The evaluation archive uses `photo` (grayscale), `response` (frozen normalized inference map) and `b_geo`, in the archive’s `sample_ids` order. Use held-out records only for the scoring command. If the CSV includes `train`, the evaluator rejects training rows. Both entry points exclude and count records without a valid positive reference.
 
-The refinement defaults are seeds 42, 7, 13, 17, 29; full-batch Adam; and three group-preserving folds for epoch selection. `--arm` selects `complete`, `without_appearance`, `without_response`, `without_region` or `constant_residual`. Train an independent checkpoint for each ablation. The training entry point masks raw descriptors before fitting their standardization; `EviRefine` also masks removed standardized slots at inference. The `without_response` arm keeps the standardized GeoDistill coordinates and the base-box appearance.
+The refinement defaults are seeds 42, 7, 13, 17, 29; full-batch Adam; and three group-preserving folds for epoch selection. `--arm` selects `complete`, `without_appearance`, `without_response`, or `without_region` (removes regional statistics and pooled responses). Train an independent checkpoint for each ablation. The training entry point masks raw descriptors before fitting their standardization; `EviRefine` also masks removed standardized slots at inference. The `without_response` arm keeps the standardized GeoDistill coordinates and the base-box appearance.
 
 Both commands take keyed caches. Each NPZ contains `sample_ids`, an `(N,3)`
 Unicode array in `ds, key, finding` order; every payload array follows the
@@ -97,30 +100,31 @@ boxes on the 224-pixel grid before using the same descriptor extraction as
 threshold evaluation. Its output records `grid_size=224` and defaults to
 `descriptor_version=integer-half-open-v2`; training validates those fields and
 that the box endpoints lie on the pixel grid. Region masks and pooling crops
-use the same integer half-open coordinates. To reproduce historical features
-and fitting, pass `--descriptor-version legacy-float-v1` to both preparation
-and fitting. Evaluation follows the checkpoint's descriptor version; untagged
-historical checkpoints use v1. Rebuild v2 evidence and refit EviRefine rather
-than mixing v2 inputs with legacy weights or descriptor statistics. Unkeyed
-archives must be rebuilt from verified per-row identities; do not attach CSV
-keys to a cache of unknown order. Cache identity checks do not attest to how an
-external cache was made.
+use the same integer half-open coordinates. Generate the evidence cache and
+fit the refiner with this descriptor before evaluation. The evaluator requires
+a matching checkpoint tag.
 
 The evaluator reruns response-box decoding, descriptor construction and refinement at each of the 19 decode thresholds (`0.05` to `0.95`). It reports per-photo fixed IoU, NCD and IoR at `0.45` plus O-IoU (maximum) and T-IoU (mean) over the sweep. IoU and IoR independently maximize overlap over valid reference boxes. NCD uses a highest-IoU reference, breaking ties by the smaller normalized center distance. `metrics.acc_curve` is a separate success curve over IoU decision thresholds for fixed predictions.
 
-## Matched-reference-budget control and reproduction scope
+## GeoDistill fine-tuning
 
-`fit_geodistill_control.py` fits the Table 3 direct-GeoDistill control, starting
-from the already distilled geometry head. It trains only the head on cached
-frozen photograph features, using the same propagated-reference budget as
-EviRefine. It does not use an evaluation fold for training or epoch selection.
-See [historical protocol and required artifacts](docs/reproduction-audit.md)
-for a command, the CXP support-mask recipe, the available split checks, and
-how to reproduce the archived pixel-grid descriptor.
+`fit_geodistill_control.py` fine-tunes the distilled box head on frozen
+photograph features using the same source targets as EviRefine. CXP uses
+transported teacher predictions. P70 and R80 use propagated expert boxes.
+Epoch selection uses source-training groups.
 
 ## Aggregation and intervals
 
-For Table 1 and each Figure 8 setting, average per photograph within the grouping key, average grouping keys in each digital-source–finding cell, then average sources within each finding and take the four-finding macro mean. Figure 8 additionally averages settings equally. Tables 2 and 4 retain source–finding cell equal weighting (`weighting='cell'`). These are reporting conventions; the refinement training loss retains the study's cell weights.
+For each setting, method and seed, use the same four steps throughout:
+
+1. Average views within each group for each digital source and finding.
+2. Average groups equally within each source and finding.
+3. Average contributing source means equally for each finding.
+4. Average the four findings equally.
+
+For pooled five-setting results, average settings equally. The paired bootstrap
+uses the same hierarchy for method differences and resamples groups within
+each digital source. These reporting weights are separate from training weights.
 
 Call `stats.aggregate` on a single setting/method/seed, with `key='patient'` if that column holds the grouping ID. Call `stats.paired_intervals` on one setting with `group='patient', photo='key'` to average seeds per photograph, match methods, and share bootstrap multiplicities across findings within each digital source. For Table 1, explicitly require all five seeds and all four findings. For example, concatenate both methods' per-photograph scores with `arm` and `seed` columns, then pass one setting:
 
@@ -128,15 +132,16 @@ Call `stats.aggregate` on a single setting/method/seed, with `key='patient'` if 
 from mechloc.stats import aggregate, paired_intervals
 
 # For a single method and seed:
-mean_iou = aggregate(single_arm_seed, metric='iou45', key='patient')
+mean_iou = aggregate(single_arm_seed, metric='iou45', key='patient',
+                     expected_findings=['cardi', 'eff', 'atel', 'ede'])
 # For both methods and all five seeds:
 ci = paired_intervals(scores, ['iou45', 'o_iou', 't_iou', 'ncd', 'ior'],
-                      full='EGRLoc', base='LayerCAM', group='patient', photo='key',
+                      full='EGRLoc', base='MedSAM+BoxReg', group='patient', photo='key',
                       strict_pairs=True, expected_seeds=[42, 7, 13, 17, 29],
                       expected_findings=['cardi', 'eff', 'atel', 'ede'])
 ```
 
-Each expected seed must occur exactly once per photograph–finding–arm, with finite scores before averaging. Use `full='MechLoc'` explicitly for archived tables with the old method label.
+Each expected seed must occur exactly once per photograph–finding–arm, with finite scores before averaging.
 
 In exploratory partial data, the function warns about incomplete pairs and excludes unsupported cells consistently from point and interval; draws omitting an eligible cell are redrawn within that source.
 

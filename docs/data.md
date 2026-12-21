@@ -13,25 +13,28 @@ evidence that the requester is authorized to access the relevant source datasets
 
 ## Collected photograph cohorts
 
-* **P70** (HUAWEI Pura 70 Pro): 493 displayed images photographed from three viewpoints, 1,479 photographs.
-* **R80** (REDMI K80): 204 displayed images photographed from two viewpoints, 408 photographs.
+We captured 1,398 photographs paired with displayed digital chest radiographs.
+After registration quality control, the analysis included 1,334 photographs
+of 526 distinct digital radiographs.
 
-Each photograph is paired with its displayed digital image. SIFT-based correspondence and robust
-homography estimation map digital annotations into a common 224 x 224 photograph coordinate
-system. Registration quality and annotation eligibility define the analysis pools reported in
-the paper (P70: 934 photographs, 321 grouping keys; R80: 400 photographs, 176 grouping keys).
+| Cohort | CheXpert/CheXlocalize | VinDr-CXR | Photographs |
+|---|---:|---:|---:|
+| P70 (HUAWEI Pura 70 Pro) | 467 | 467 | 934 |
+| R80 (REDMI K80) | 284 | 116 | 400 |
+| Total | 751 | 583 | 1,334 |
+
+The three cohorts were constructed without shared patients or digital radiographs.
+Repeated views stay together by patient for CheXpert and by source image for
+VinDr-CXR. SIFT correspondences and a robust homography map annotations to
+the 224 × 224 photograph grid.
 
 ## Reference boxes
 
 P0 (CheXpert/CheXlocalize) masks and P1 (VinDr) boxes are propagated through the registered
 homography and are therefore photograph-space *reference annotations*, not independent manual
-drawings in photograph space. See Section 4.1 of the paper for the reference-agreement audit.
+drawings in photograph space. The P70 reader study also evaluates localization against independently drawn boxes.
 
 ## What this repository redistributes
 
 The public repository distributes code. Images, pair manifests, homographies, per-record
 descriptors, predictions and study checkpoints are not included.
-
-See [the reproduction audit](reproduction-audit.md) for aggregate partition
-checks and the additional artifacts required for the matched-budget control
-and the historical CXP training constraints.

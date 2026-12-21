@@ -39,29 +39,27 @@ class EviRefine(nn.Module):
 
     def __init__(self, hidden: int = 16, arms: str = "complete"):
         super().__init__()
-        if arms not in (*ARMS, "constant_residual"):
+        if arms not in ARMS:
             raise ValueError(f"unknown EviRefine arm: {arms}")
         self.arms = arms
         self.bias = nn.Parameter(torch.zeros(len(FINDINGS), 4))
-        if arms != "constant_residual":
-            self.net = nn.Sequential(
-                nn.Linear(N_FEATURES + N_ONEHOT, hidden),
-                nn.ReLU(),
-                nn.Linear(hidden, 4),
-            )
-            nn.init.zeros_(self.net[-1].weight)
-            nn.init.zeros_(self.net[-1].bias)
+        self.net = nn.Sequential(
+            nn.Linear(N_FEATURES + N_ONEHOT, hidden),
+            nn.ReLU(),
+            nn.Linear(hidden, 4),
+        )
+        nn.init.zeros_(self.net[-1].weight)
+        nn.init.zeros_(self.net[-1].bias)
 
     def forward(self, z: torch.Tensor, finding: torch.Tensor, b_geo: torch.Tensor):
         """z: standardized descriptor, finding: long tensor, b_geo: base box."""
         r = self.bias[finding]
-        if self.arms != "constant_residual":
-            if self.arms != "complete":
-                # Retained box coordinates have already been standardized.
-                coords = z[:, 20:24] if self.arms == "without_response" else None
-                z = apply_arm(z, self.arms, coords)
-            code = F.one_hot(finding, N_ONEHOT).to(z.dtype)
-            r = r + self.net(torch.cat([z, code], 1))
+        if self.arms != "complete":
+            # Retained box coordinates have already been standardized.
+            coords = z[:, 20:24] if self.arms == "without_response" else None
+            z = apply_arm(z, self.arms, coords)
+        code = F.one_hot(finding, N_ONEHOT).to(z.dtype)
+        r = r + self.net(torch.cat([z, code], 1))
         v = center_size(b_geo).clamp(1e-3, 1 - 1e-3)
         v = torch.sigmoid(torch.logit(v) + ALPHA * torch.tanh(r))
         return corners(v)

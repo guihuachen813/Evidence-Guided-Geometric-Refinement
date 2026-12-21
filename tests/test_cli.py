@@ -163,8 +163,8 @@ class CLITests(unittest.TestCase):
         part.to_csv(heldout, index=False)
         self.assertIn('contains training records', self.cli('evaluate_thresholds.py', *args, ok=False).stderr)
 
-    def test_legacy_descriptor_cache_and_untagged_checkpoint(self):
-        from mechloc.descriptor import INTEGER_DESCRIPTOR, LEGACY_DESCRIPTOR
+    def test_integer_descriptor_cache_and_reject_untagged_checkpoint(self):
+        from mechloc.descriptor import INTEGER_DESCRIPTOR
 
         frame, arrays = self.refiner_inputs()
         samples, maps = self.d/'samples.csv', self.d/'maps.npz'
@@ -174,33 +174,28 @@ class CLITests(unittest.TestCase):
         box = np.broadcast_to(np.array([3, 3, 4, 4], dtype=np.float32) / 224, (len(frame), 4))
         fields = dict(photo=image, response=image, b_geo=box, sample_ids=arrays['sample_ids'])
         np.savez(maps, **fields)
-        for version, cli_args, expected in [(INTEGER_DESCRIPTOR, (), 1),
-                                            (LEGACY_DESCRIPTOR, ('--descriptor-version', LEGACY_DESCRIPTOR), 0)]:
-            features = self.d/f'{version}.npz'
-            self.cli('prepare_evidence.py', '--samples', samples, '--maps', maps,
-                     '--out', features, *cli_args)
-            with np.load(features, allow_pickle=False) as z:
-                self.assertEqual(z['descriptor_version'].item(), version)
-                np.testing.assert_allclose(z['z'][:, 32:35], expected)
-                if version == LEGACY_DESCRIPTOR:
-                    legacy = dict(z)
-        ck, wrong = self.train_refiner(frame, legacy, ok=False)
+        features = self.d/'integer.npz'
+        self.cli('prepare_evidence.py', '--samples', samples, '--maps', maps, '--out', features)
+        with np.load(features, allow_pickle=False) as z:
+            self.assertEqual(z['descriptor_version'].item(), INTEGER_DESCRIPTOR)
+            np.testing.assert_allclose(z['z'][:, 32:35], 1)
+            evidence = dict(z)
+        ck, wrong = self.train_refiner(frame, dict(evidence, descriptor_version='unknown'), ok=False)
         self.assertIn('descriptor_version', wrong.stderr)
         self.assertFalse(ck.exists())
-        ck, _ = self.train_refiner(frame, legacy, version=LEGACY_DESCRIPTOR)
+        ck, _ = self.train_refiner(frame, evidence)
         state = torch.load(ck, weights_only=True)
-        self.assertEqual(state['descriptor_version'], LEGACY_DESCRIPTOR)
+        self.assertEqual(state['descriptor_version'], INTEGER_DESCRIPTOR)
         part = frame.iloc[3:]
         part.to_csv(samples, index=False)
         np.savez(maps, **{key: val[3:] for key, val in fields.items()})
         out = self.d/'metrics.csv'
         args = ('--samples', samples, '--maps', maps, '--checkpoint', ck, '--out', out)
         self.cli('evaluate_thresholds.py', *args)
-        tagged = out.read_bytes()
         state.pop('descriptor_version')
         torch.save(state, ck)
-        self.cli('evaluate_thresholds.py', *args)
-        self.assertEqual(out.read_bytes(), tagged)
+        error = self.cli('evaluate_thresholds.py', *args, ok=False)
+        self.assertIn('descriptor version', error.stderr)
 
     def test_cache_identity_and_metadata(self):
         from mechloc.cache_io import read_samples

@@ -21,9 +21,8 @@ import torch.nn.functional as F
 
 EPS = 1e-9
 N_FEATURES = 87
-LEGACY_DESCRIPTOR = "legacy-float-v1"
 INTEGER_DESCRIPTOR = "integer-half-open-v2"
-DESCRIPTOR_VERSIONS = (LEGACY_DESCRIPTOR, INTEGER_DESCRIPTOR)
+DESCRIPTOR_VERSIONS = (INTEGER_DESCRIPTOR,)
 DEFAULT_DESCRIPTOR = INTEGER_DESCRIPTOR
 
 # Evidence groups in descriptor order.
@@ -58,18 +57,7 @@ def regions(b_resp: torch.Tensor, b_geo: torch.Tensor, size: int, *, version=DEF
     """Boolean masks for the six evidence regions on the `size` grid."""
     if version == INTEGER_DESCRIPTOR:
         return _pixel_regions(_integer_box(b_resp, size), _integer_box(b_geo, size), size)
-    if version != LEGACY_DESCRIPTOR:
-        raise ValueError(f"unknown descriptor version: {version}")
-
-    # Match the frozen extractor's mixed-precision normalized comparisons.
-    xy = torch.arange(size, device=b_geo.device, dtype=torch.float64) / size
-
-    def mask(box):
-        x = (xy >= box[0].double()) & (xy < box[2].double())
-        y = (xy >= box[1].double()) & (xy < box[3].double())
-        return y[:, None] & x[None, :]
-
-    return _region_masks(mask(b_resp), mask(b_geo))
+    raise ValueError(f"unknown descriptor version: {version}")
 
 
 def _pixel_regions(b_resp, b_geo, size):
@@ -131,14 +119,7 @@ def _crop_pool(image: torch.Tensor, box: torch.Tensor, grid: int = 4, *, version
         if H != W:
             raise ValueError("integer descriptor needs a square image grid")
         return _pool_pixels(image, _integer_box(box, H).tolist(), grid)
-    if version != LEGACY_DESCRIPTOR:
-        raise ValueError(f"unknown descriptor version: {version}")
-    scaled = box * box.new_tensor([W, H, W, H])
-    x0, y0 = scaled[:2].floor().long().tolist()
-    x1, y1 = scaled[2:].ceil().long().tolist()
-    x0, y0 = max(0, x0), max(0, y0)
-    x1, y1 = min(W, max(x1, x0 + 1)), min(H, max(y1, y0 + 1))
-    return _pool_pixels(image, (x0, y0, x1, y1), grid)
+    raise ValueError(f"unknown descriptor version: {version}")
 
 
 def build_descriptor(photo: torch.Tensor, response: torch.Tensor,
@@ -161,11 +142,7 @@ def build_descriptor(photo: torch.Tensor, response: torch.Tensor,
         J_U = _pool_pixels(photo, union_px)
         M_U = _pool_pixels(response, union_px)
     else:
-        masks = regions(b_resp, b_geo, size, version=version)
-        u = _union_box(b_resp, b_geo)
-        J_G = _crop_pool(photo, b_geo, version=version)
-        J_U = _crop_pool(photo, u, version=version)
-        M_U = _crop_pool(response, u, version=version)
+        raise ValueError(f"unknown descriptor version: {version}")
     return torch.cat([
         J_G, geometry_vector(b_resp, b_geo), region_stats(response, masks), J_U, M_U,
     ]).float()  # 16 + 15 + 24 + 16 + 16 = 87
