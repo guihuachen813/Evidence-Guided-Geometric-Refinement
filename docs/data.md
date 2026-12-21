@@ -24,8 +24,7 @@ of 526 distinct digital radiographs.
 | Total | 751 | 583 | 1,334 |
 
 The three cohorts were constructed without shared patients or digital radiographs.
-Repeated views stay together by patient for CheXpert and by source image for
-VinDr-CXR. SIFT correspondences and a robust homography map annotations to
+SIFT correspondences and a robust homography map annotations to
 the 224 × 224 photograph grid.
 
 ## Reference boxes
