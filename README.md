@@ -48,8 +48,7 @@ loss uses upright features; training pairs original and width-flipped cached
 features with the corresponding original and reflected corner targets.
 Pointwise operations followed by global average pooling give the same box
 for both feature orders. The two targets therefore supervise one prediction.
-The
-entry point saves `GeoHead.state_dict()`; use `to_corners(head(features))` to
+The entry point saves `GeoHead.state_dict()`; use `to_corners(head(features))` to
 obtain predictions. It does not perform image registration, backbone fitting,
 or cohort-specific cross-fitting; those partitions must be prepared separately.
 
@@ -66,10 +65,10 @@ Run once for `cardi` and once for `eff`; reuse the effusion adapter for atelecta
 
 - `f_photo`, `f_clean`: matching `(N,C,H,W)` raw frozen `model.features` tensors, without the final torchvision forward-path ReLU; `classifier_weight` `(2,C)` and `classifier_bias` `(2,)` from the matching frozen two-class head. The positive class is index 1.
 - `H`: `(N,3,3)` digital-to-photo homographies at 224×224. The trainer bilinearly warps teacher CAMs and uses nearest-neighbor transport for the digital rectangle support prior (P70/R80).
-- `support_photo` is required for CXP: supply the historical photograph-space MedSAM support masks. It is not used for P70/R80.
-- `teacher_prob` `(N,)` can preserve teacher scores computed before cache quantization; `teacher_cam` `(N,224,224)` can supply the original registered targets, including intentional zero teacher maps already present in the historical CXP cache. Use those prepared artifacts to reproduce the historical settings.
+- `support_photo` is required for CXP: supply the photograph-space MedSAM support masks in pair order. It is not used for P70/R80.
+- `teacher_prob` `(N,)` can preserve teacher scores computed before cache quantization; `teacher_cam` `(N,224,224)` can supply the original registered targets, including the zero maps in the CXP training cache.
 
-The objective uses 1.5× paired CAM MSE, positive-class probability MSE, outside-support activation and clean-CAM preservation. The 1.5 weight combines the historical upright (1.0) and reflected (0.5) CAM terms: the pointwise adapter and training CAM commute with horizontal feature flips, and jointly flipping the response and target preserves MSE. Training defaults to Adam, 40 epochs, batches of 32 and learning rate `1e-3`. The identity weight is 0 for cardiomegaly and 0.5 for effusion. The front-end training seed is fixed by default; the five-seed refinement protocol below does not refit the branches.
+The objective uses 1.5× paired CAM MSE, positive-class probability MSE, outside-support activation and clean-CAM preservation. The 1.5 weight combines the upright (1.0) and reflected (0.5) CAM terms: the pointwise adapter and training CAM commute with horizontal feature flips, and jointly flipping the response and target preserves MSE. Training defaults to Adam, 40 epochs, batches of 32 and learning rate `1e-3`. The identity weight is 0 for cardiomegaly and 0.5 for effusion. The front-end training seed is fixed by default; the five-seed refinement protocol below does not refit the branches.
 
 ## EviRefine and threshold evaluation
 
@@ -102,7 +101,9 @@ threshold evaluation. Its output records `grid_size=224` and defaults to
 that the box endpoints lie on the pixel grid. Region masks and pooling crops
 use the same integer half-open coordinates. Generate the evidence cache and
 fit the refiner with this descriptor before evaluation. The evaluator requires
-a matching checkpoint tag.
+a matching checkpoint tag. The archived study used floating-point endpoints.
+Integer bounds can shift a crop or mask by one pixel, so comparisons between
+extractors require the same inputs and a separate evaluation.
 
 The evaluator reruns response-box decoding, descriptor construction and refinement at each of the 19 decode thresholds (`0.05` to `0.95`). It reports per-photo fixed IoU, NCD and IoR at `0.45` plus O-IoU (maximum) and T-IoU (mean) over the sweep. IoU and IoR independently maximize overlap over valid reference boxes. NCD uses a highest-IoU reference, breaking ties by the smaller normalized center distance. `metrics.acc_curve` is a separate success curve over IoU decision thresholds for fixed predictions.
 
@@ -112,6 +113,17 @@ The evaluator reruns response-box decoding, descriptor construction and refineme
 photograph features using the same source targets as EviRefine. CXP uses
 transported teacher predictions. P70 and R80 use propagated expert boxes.
 Epoch selection uses source-training groups.
+
+```bash
+python src/mechloc/fit_geodistill_control.py --samples p70_samples.csv \
+    --features p70_frozen_features.npz --initial distilled_eff.pt \
+    --finding eff --seed 42 --out eff_direct.pt
+```
+
+Supply all findings in the source manifest for group-fold allocation. The
+keyed feature archive contains frozen final features (`f_photo`, NCHW).
+Each fold starts from the same head. The median selected epoch across
+three folds sets the duration of the final fit.
 
 ## Aggregation and intervals
 
