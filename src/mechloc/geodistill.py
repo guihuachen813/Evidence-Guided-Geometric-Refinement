@@ -73,19 +73,13 @@ def box_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     return (pred - target).abs().mean() + (1 - giou(pred, target)).mean()
 
 
-def flip_boxes_horizontal(boxes: torch.Tensor) -> torch.Tensor:
-    """Reflect normalized (x0, y0, x1, y1) boxes across x = 0.5."""
-    x0, y0, x1, y1 = boxes.unbind(dim=1)
-    return torch.stack([1 - x1, y0, 1 - x0, y1], dim=1)
-
-
 def distillation_loss(head: GeoHead, feat: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """Average losses for original and width-flipped cached features.
+    """Fit the box head to geometrically corresponding targets.
 
     ``feat`` has shape (N, C, H, W) and ``target`` contains normalized corner
-    boxes. Both passes use the same head; the reflected pass predicts a box
-    from flipped features and compares it to the reflected teacher box.
+    boxes. Cached features are used in their original spatial arrangement.
+    Feature-space reflection is omitted because global average pooling makes
+    the regression head invariant to spatial reflection.
     """
     pred = to_corners(head(feat))
-    pred_flipped = to_corners(head(feat.flip(-1)))
-    return 0.5 * (box_loss(pred, target) + box_loss(pred_flipped, flip_boxes_horizontal(target)))
+    return box_loss(pred, target)

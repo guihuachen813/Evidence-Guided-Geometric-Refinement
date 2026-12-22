@@ -43,9 +43,8 @@ python src/mechloc/train_geodistill.py student --data registered_train.npz \
   registrations. The student starts from the teacher weights, then fits to the
   clipped axis-aligned enclosure of the four transported teacher corners.
 
-Both stages use full-batch Adam with grouped early stopping. The validation
-loss uses upright features; training pairs original and width-flipped cached
-features with the corresponding original and reflected corner targets.
+Both stages use full-batch Adam with grouped early stopping. Training and
+validation use unflipped cached features and their corresponding target boxes.
 The entry point saves `GeoHead.state_dict()`; use `to_corners(head(features))` to
 obtain predictions.
 

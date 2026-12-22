@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from mechloc.descriptor import N_FEATURES, apply_arm, build_descriptor
 from mechloc.refiner import EviRefine, count_parameters
 from mechloc.respalign import Adapter, adapter_parameters, fold_readout
-from mechloc.geodistill import GeoHead, box_loss, distillation_loss, flip_boxes_horizontal, to_corners
+from mechloc.geodistill import GeoHead, box_loss, distillation_loss, to_corners
 
 
 def check_geodistill(feat: torch.Tensor) -> int:
@@ -24,12 +24,9 @@ def check_geodistill(feat: torch.Tensor) -> int:
     n_params = sum(p.numel() for p in geo.parameters())
     assert n_params == 16468
     target = feat.new_tensor([[0.1, 0.2, 0.4, 0.6]]).expand(len(feat), -1)
-    reflected = feat.new_tensor([[0.6, 0.2, 0.9, 0.6]]).expand_as(target)
-    torch.testing.assert_close(flip_boxes_horizontal(target), reflected)
-    torch.testing.assert_close(flip_boxes_horizontal(reflected), target)
     torch.testing.assert_close(box_loss(target, target), feat.new_zeros(()), atol=1e-6, rtol=0)
 
-    # GAP makes the head invariant to feature flips, so check both actual inputs.
+    # Cached features enter in their original spatial arrangement.
     inputs, outputs = [], []
 
     def record(_module, args, output):
@@ -41,15 +38,12 @@ def check_geodistill(feat: torch.Tensor) -> int:
         loss = distillation_loss(geo, feat, target)
     finally:
         handle.remove()
-    assert len(inputs) == 2
+    assert len(inputs) == 1
     torch.testing.assert_close(inputs[0], feat)
-    torch.testing.assert_close(inputs[1], feat.flip(-1))
-    pred, pred_flipped = map(to_corners, outputs)
-    for boxes in (pred, pred_flipped, reflected):
-        assert ((0 <= boxes) & (boxes <= 1)).all()
-        assert (boxes[:, 2:] > boxes[:, :2]).all()
-    expected = 0.5 * (box_loss(pred, target) + box_loss(pred_flipped, reflected))
-    torch.testing.assert_close(loss, expected)
+    pred = to_corners(outputs[0])
+    assert ((0 <= pred) & (pred <= 1)).all()
+    assert (pred[:, 2:] > pred[:, :2]).all()
+    torch.testing.assert_close(loss, box_loss(pred, target))
     assert torch.isfinite(loss)
     loss.backward()
     assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in geo.parameters())
